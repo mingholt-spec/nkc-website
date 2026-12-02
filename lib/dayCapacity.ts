@@ -47,3 +47,12 @@ export function splitAttendingDays(
   }
   return { confirmedDays, waitlistedDays };
 }
+
+/** Dagar som FAKTISKT är bekräftade just nu (attendingDays minus waitlistedDays) —
+ *  används av självbetjänings-avregistreringen (B114, app/avboka/page.tsx) för att
+ *  veta vilka räknare som ska minskas: registrationCountByDay för dessa dagar,
+ *  waitlistCountByDay för resten av attendingDays. */
+export function confirmedDaysFromAttending(attendingDays: string[], waitlistedDays: string[]): string[] {
+  const waitlistedSet = new Set(waitlistedDays);
+  return attendingDays.filter((d) => !waitlistedSet.has(d));
+}

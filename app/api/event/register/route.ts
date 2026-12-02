@@ -2,9 +2,87 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/lib/firebase-admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { splitAttendingDays } from '@/lib/dayCapacity';
+import { randomUUID } from 'crypto';
 
 function todayString(): string {
   return new Date().toISOString().slice(0, 10);
+}
+
+const formatWaitlistDate = (dateStr: string, isEn: boolean) =>
+  new Date(`${dateStr}T00:00:00`).toLocaleDateString(isEn ? 'en-GB' : 'sv-SE', { weekday: 'long', day: 'numeric', month: 'short' });
+
+/**
+ * B114: skickas efter VARJE lyckad anmälan (bekräftad, delvis väntelista eller
+ * helt väntelista) — innehåller alltid en "avboka dig"-länk (app/avboka/page.tsx,
+ * samma mönster som app/bekrafta/page.tsx för waitlistConfirmToken). Mirrors
+ * bjj-premium's sendRegistrationReceivedEmail (api/campaigns.ts).
+ */
+async function sendRegistrationReceivedEmail(
+  email: string,
+  firstName: string,
+  lang: string | undefined,
+  campaignName: string,
+  isFullyWaitlisted: boolean,
+  confirmedDays: string[],
+  waitlistedDaysList: string[],
+  cancelToken: string,
+): Promise<void> {
+  if (!db) return;
+  try {
+    let fromStr: string | undefined;
+    let replyTo: string | undefined;
+    const cfgSnap = await db.collection('config').doc('resend').get();
+    if (cfgSnap.exists) {
+      const cfg = cfgSnap.data() ?? {};
+      if (cfg.enabled && cfg.senderName && cfg.senderEmail) fromStr = `${cfg.senderName} <${cfg.senderEmail}>`;
+      if (cfg.replyToEmail) replyTo = cfg.replyToEmail as string;
+    }
+
+    const isEn = lang === 'en';
+    const name = firstName || email;
+    const cancelUrl = `https://nkc.nu/avboka?token=${cancelToken}${isEn ? '&lang=en' : ''}`;
+    const confirmedList = confirmedDays.map((d) => formatWaitlistDate(d, isEn)).join(', ');
+    const waitlistedList = waitlistedDaysList.map((d) => formatWaitlistDate(d, isEn)).join(', ');
+
+    const statusLine = isEn
+      ? (isFullyWaitlisted
+        ? `You're on the waitlist for <strong>${campaignName}</strong>. We'll be in touch if a spot opens up.`
+        : waitlistedList
+          ? `Your spot for <strong>${campaignName}</strong> is confirmed for: ${confirmedList}. You're on the waitlist for: ${waitlistedList}.`
+          : `Your spot for <strong>${campaignName}</strong> is confirmed!`)
+      : (isFullyWaitlisted
+        ? `Du står på väntelistan för <strong>${campaignName}</strong>. Vi hör av oss om en plats öppnas.`
+        : waitlistedList
+          ? `Din plats på <strong>${campaignName}</strong> är bekräftad för: ${confirmedList}. Du står på väntelistan för: ${waitlistedList}.`
+          : `Din plats på <strong>${campaignName}</strong> är bekräftad!`);
+
+    const html = isEn
+      ? `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;color:#18181b;padding:32px 24px">
+  <h2 style="font-size:24px;font-weight:900;margin:0 0 20px;letter-spacing:-0.5px">Registration received!</h2>
+  <p style="margin:0 0 12px;font-size:16px">Hi ${name},</p>
+  <p style="margin:0 0 24px;font-size:16px;line-height:1.6">${statusLine}</p>
+  <p style="margin:0 0 8px;font-size:13px;color:#71717a">Can't make it? You can cancel your registration below.</p>
+  <a href="${cancelUrl}" style="display:inline-block;color:#71717a;font-weight:700;font-size:12px;text-decoration:underline">Cancel registration</a>
+  <p style="margin:32px 0 0;color:#71717a;font-size:12px;line-height:1.5">Questions? Just reply to this email and we'll help you out.</p>
+</div>`
+      : `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;color:#18181b;padding:32px 24px">
+  <h2 style="font-size:24px;font-weight:900;margin:0 0 20px;letter-spacing:-0.5px">Anmälan mottagen!</h2>
+  <p style="margin:0 0 12px;font-size:16px">Hej ${name},</p>
+  <p style="margin:0 0 24px;font-size:16px;line-height:1.6">${statusLine}</p>
+  <p style="margin:0 0 8px;font-size:13px;color:#71717a">Får du förhinder? Du kan avboka din anmälan nedan.</p>
+  <a href="${cancelUrl}" style="display:inline-block;color:#71717a;font-weight:700;font-size:12px;text-decoration:underline">Avboka anmälan</a>
+  <p style="margin:32px 0 0;color:#71717a;font-size:12px;line-height:1.5">Har du frågor? Svara på detta mejl så hjälper vi dig.</p>
+</div>`;
+
+    await db.collection('mail_queue').doc().set({
+      to: [email],
+      message: { subject: isEn ? `Registration received — ${campaignName}` : `Anmälan mottagen — ${campaignName}`, html },
+      ...(fromStr ? { from: fromStr } : {}),
+      ...(replyTo ? { replyTo } : {}),
+      source: 'registration_received',
+      createdAt: new Date().toISOString(),
+    });
+  } catch { /* best-effort — ett misslyckat mejl ska aldrig blockera anmälan */ }
 }
 
 export async function POST(req: NextRequest) {
@@ -84,6 +162,11 @@ export async function POST(req: NextRequest) {
 
     const now = FieldValue.serverTimestamp();
 
+    // B114: självbetjänings-avregistrering — varje NY anmälan får ett eget,
+    // engångs-token (aldrig ärvt, se status-logiken nedan) som bäddas in som
+    // en "avboka dig"-länk i bekräftelsemejlet.
+    const cancelToken = randomUUID();
+
     // Upsert: find existing lead by email, merge if found
     const existingSnap = await db.collection('leads')
       .where('email', '==', email)
@@ -126,12 +209,21 @@ export async function POST(req: NextRequest) {
         // delete() för att rensa när den är tom — aldrig ärvt över kampanjer.
         attendingDays: selectedDays.length > 0 ? selectedDays.join(',') : FieldValue.delete(),
         waitlistedDays: waitlistedDays.length > 0 ? waitlistedDays.join(',') : FieldValue.delete(),
-        // B105: reflekterar DENNA registrerings utfall. Flippar bara ut ur
-        // 'waitlisted' om den var satt sen innan och nu blivit (del-)bekräftad —
-        // rör annars inte en admin-satt CRM-status (t.ex. 'converted').
-        ...(selectedDays.length > 0 ? {
-          status: isFullyWaitlisted ? 'waitlisted' : existingData.status === 'waitlisted' ? 'new' : existingData.status,
-        } : {}),
+        // B114: cancelToken hör till DEN AKTUELLA anmälan, aldrig ärvt.
+        cancelToken,
+        // B105/B114: reflekterar DENNA registrerings utfall. Flippar ut ur en
+        // kvarbliven 'waitlisted' ELLER 'cancelled' från en TIDIGARE, orelaterad
+        // registrering — annars skulle t.ex. någon som avbokat ett event i
+        // våras permanent visas som "avbokad" när de anmäler sig till ett
+        // helt annat event i vinter. Rör annars inte en admin-satt CRM-status
+        // (t.ex. 'converted'). Ovillkorligt (till skillnad från tidigare,
+        // gated bakom selectedDays.length > 0) så detta även fungerar för
+        // enkeldagsevent utan dagväljare.
+        status: isFullyWaitlisted
+          ? 'waitlisted'
+          : (existingData.status === 'waitlisted' || existingData.status === 'cancelled')
+            ? 'new'
+            : existingData.status,
         ...(Object.keys(customFields).length > 0 ? { customFields: { ...(existingData.customFields ?? {}), ...customFields } } : {}),
       });
     } else {
@@ -152,6 +244,7 @@ export async function POST(req: NextRequest) {
         gdprConsentDate: now,
         status: isFullyWaitlisted ? 'waitlisted' : 'new',
         source: 'nkc-website',
+        cancelToken,
         ...(selectedDays.length > 0 ? {
           attendingDays: selectedDays.join(','),
           ...(waitlistedDays.length > 0 ? { waitlistedDays: waitlistedDays.join(',') } : {}),
@@ -159,6 +252,17 @@ export async function POST(req: NextRequest) {
         ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
       });
     }
+
+    await sendRegistrationReceivedEmail(
+      email,
+      body.firstName ?? '',
+      body.lang,
+      campaignName ?? 'Okänd kampanj',
+      isFullyWaitlisted,
+      confirmedDays,
+      waitlistedDays,
+      cancelToken,
+    );
 
     return NextResponse.json({ success: true, confirmedDays, waitlistedDays });
   } catch (error) {
