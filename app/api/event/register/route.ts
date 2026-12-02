@@ -115,12 +115,21 @@ export async function POST(req: NextRequest) {
         tags: mergedTags,
         eventHistory: mergedHistory,
         source: 'nkc-website',
+        // REGRESSION (upptäckt 2026-12-02, Martin: Julaftonsparring visade
+        // Yogui-campets dagar): attendingDays/waitlistedDays hör till DEN
+        // AKTUELLA anmälan, inte till personen i allmänhet. Tidigare
+        // uteslöts dessa fält helt ur update() när selectedDays var tomt
+        // (ett event utan dagväljare) — Firestores delvisa update() rör då
+        // INTE fältet alls, så en returnerande registrants GAMLA dagval från
+        // ett tidigare event (med dagväljare) blev kvar synliga på den nya
+        // leaden. Sätt alltid explicit till DENNA anmälans värde, FieldValue.
+        // delete() för att rensa när den är tom — aldrig ärvt över kampanjer.
+        attendingDays: selectedDays.length > 0 ? selectedDays.join(',') : FieldValue.delete(),
+        waitlistedDays: waitlistedDays.length > 0 ? waitlistedDays.join(',') : FieldValue.delete(),
         // B105: reflekterar DENNA registrerings utfall. Flippar bara ut ur
         // 'waitlisted' om den var satt sen innan och nu blivit (del-)bekräftad —
         // rör annars inte en admin-satt CRM-status (t.ex. 'converted').
         ...(selectedDays.length > 0 ? {
-          attendingDays: selectedDays.join(','),
-          waitlistedDays: waitlistedDays.length > 0 ? waitlistedDays.join(',') : FieldValue.delete(),
           status: isFullyWaitlisted ? 'waitlisted' : existingData.status === 'waitlisted' ? 'new' : existingData.status,
         } : {}),
         ...(Object.keys(customFields).length > 0 ? { customFields: { ...(existingData.customFields ?? {}), ...customFields } } : {}),
