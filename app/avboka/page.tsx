@@ -1,8 +1,7 @@
 import { db } from '@/lib/firebase-admin';
-import { FieldValue } from 'firebase-admin/firestore';
 import { getServerLanguage } from '@/lib/server-language';
 import { getT } from '@/lib/translations';
-import { confirmedDaysFromAttending } from '@/lib/dayCapacity';
+import CancelForm, { type DayInfo } from './CancelForm';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +13,12 @@ interface Props {
  * B114: självbetjänings-avregistrering. Samma mönster som app/bekrafta/page.tsx
  * (waitlistConfirmToken) — en engångslänk i bekräftelsemejlet (sendRegistrationReceivedEmail
  * i bjj-premium/api/campaigns.ts och denna repos app/api/event/register/route.ts) som
- * hittar leaden via cancelToken, minskar rätt räknare, och markerar anmälan avbokad.
+ * hittar leaden via cancelToken.
+ *
+ * B127: denna sida gör bara GET-tidsuppslaget (ogiltig länk / redan avbokad /
+ * serverfel) — själva avbokningen (hela anmälan ELLER bara valda dagar för
+ * ett flerdagarsevent) sker numera via ett explicit klick som kör
+ * actions.ts#cancelRegistrationDays, inte direkt på denna sidas GET-request.
  */
 export default async function AvbokaPage({ searchParams }: Props) {
   const [{ token, lang: langParam }, cookieLang] = await Promise.all([searchParams, getServerLanguage()]);
@@ -24,6 +28,7 @@ export default async function AvbokaPage({ searchParams }: Props) {
   let title = '';
   let message = '';
   let success = false;
+  let cancelForm: { token: string; campaignName: string; days: DayInfo[] } | null = null;
 
   if (!token) {
     title = t.invalidLinkTitle;
@@ -42,82 +47,26 @@ export default async function AvbokaPage({ searchParams }: Props) {
         title = t.linkExpiredTitle;
         message = t.linkExpiredMessage;
       } else {
-        const leadDoc = snap.docs[0];
-        const lead = leadDoc.data();
+        const lead = snap.docs[0].data();
         const firstName: string = lead.firstName || '';
         const campaignName: string = lead.campaignName || t.eventFallback;
 
         if (lead.status === 'cancelled') {
           // Defensivt — kan i teorin inträffa om admin redan avbokat leaden
           // manuellt innan personen hinner klicka sin egen länk. Token borde
-          // normalt redan vara borttaget efter första användningen (se nedan).
+          // normalt redan vara borttaget efter första användningen.
           title = t.alreadyCancelledTitle;
           message = t.alreadyCancelledMessage(firstName, campaignName);
           success = true;
         } else {
           const attendingDays: string[] = (lead.attendingDays || '').split(',').filter(Boolean);
-          const waitlistedDays: string[] = (lead.waitlistedDays || '').split(',').filter(Boolean);
-          const confirmedDays = confirmedDaysFromAttending(attendingDays, waitlistedDays);
+          const waitlistedSet = new Set<string>((lead.waitlistedDays || '').split(',').filter(Boolean));
+          const days: DayInfo[] = attendingDays
+            .slice()
+            .sort()
+            .map((date) => ({ date, waitlisted: waitlistedSet.has(date) }));
 
-          const batch = db.batch();
-          batch.update(leadDoc.ref, {
-            status: 'cancelled',
-            cancelledAt: new Date().toISOString(),
-            cancelToken: FieldValue.delete(),
-          });
-
-          if (lead.campaignId) {
-            const campaignRef = db.doc(`campaigns/${lead.campaignId}`);
-            if (attendingDays.length > 0) {
-              // Flerdagarsevent med dagväljare (B105) — minska PER DAG.
-              const campaignUpdates: Record<string, unknown> = {};
-              for (const date of confirmedDays) campaignUpdates[`registrationCountByDay.${date}`] = FieldValue.increment(-1);
-              for (const date of waitlistedDays) campaignUpdates[`waitlistCountByDay.${date}`] = FieldValue.increment(-1);
-              if (confirmedDays.length > 0) campaignUpdates.registrationCount = FieldValue.increment(-confirmedDays.length);
-              if (waitlistedDays.length > 0) campaignUpdates.waitlistCount = FieldValue.increment(-waitlistedDays.length);
-              if (Object.keys(campaignUpdates).length > 0) batch.update(campaignRef, campaignUpdates);
-            } else {
-              // Enkeldagsevent utan dagväljare — en delad, flat räknare.
-              batch.update(campaignRef, lead.status === 'waitlisted'
-                ? { waitlistCount: FieldValue.increment(-1) }
-                : { registrationCount: FieldValue.increment(-1) });
-            }
-          }
-
-          // Bekräftelsemejl om avbokningen — best-effort, blockerar aldrig
-          // själva avbokningen om det misslyckas.
-          try {
-            let fromStr: string | undefined;
-            let replyTo: string | undefined;
-            const cfgSnap = await db.collection('config').doc('resend').get();
-            if (cfgSnap.exists) {
-              const cfg = cfgSnap.data() ?? {};
-              if (cfg.enabled && cfg.senderName && cfg.senderEmail) fromStr = `${cfg.senderName} <${cfg.senderEmail}>`;
-              if (cfg.replyToEmail) replyTo = cfg.replyToEmail as string;
-            }
-            const name = firstName || (lead.email as string) || '';
-            const cancelHtml = `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;color:#18181b;padding:32px 24px">
-  <h2 style="font-size:24px;font-weight:900;margin:0 0 20px;letter-spacing:-0.5px">${t.emailHeading}</h2>
-  <p style="margin:0 0 12px;font-size:16px">${t.emailGreeting(name)}</p>
-  <p style="margin:0 0 16px;font-size:16px;line-height:1.6">${t.emailBody(campaignName)}</p>
-  <p style="margin:32px 0 0;color:#71717a;font-size:12px;line-height:1.5">${t.emailFooter}</p>
-</div>`;
-            const mailRef = db.collection('mail_queue').doc();
-            batch.set(mailRef, {
-              to: [lead.email as string],
-              message: { subject: t.emailSubject(campaignName), html: cancelHtml },
-              ...(fromStr ? { from: fromStr } : {}),
-              ...(replyTo ? { replyTo } : {}),
-              source: 'registration_cancelled',
-              createdAt: new Date().toISOString(),
-            });
-          } catch { /* best-effort */ }
-
-          await batch.commit();
-
-          title = t.cancelledTitle;
-          message = t.cancelledMessage(firstName, campaignName);
-          success = true;
+          cancelForm = { token, campaignName, days };
         }
       }
     } catch {
@@ -149,13 +98,19 @@ export default async function AvbokaPage({ searchParams }: Props) {
         maxWidth: 440, width: '90%', textAlign: 'center',
         boxShadow: '0 2px 12px rgba(0,0,0,0.08)',
       }}>
-        {icon}
-        <h1 style={{ fontSize: 26, fontWeight: 900, color: '#18181b', margin: '16px 0 10px', letterSpacing: '-0.5px' }}>
-          {title}
-        </h1>
-        <p style={{ fontSize: 16, color: '#52525b', lineHeight: 1.6, margin: 0 }}>
-          {message}
-        </p>
+        {cancelForm ? (
+          <CancelForm token={cancelForm.token} lang={lang} campaignName={cancelForm.campaignName} days={cancelForm.days} />
+        ) : (
+          <>
+            {icon}
+            <h1 style={{ fontSize: 26, fontWeight: 900, color: '#18181b', margin: '16px 0 10px', letterSpacing: '-0.5px' }}>
+              {title}
+            </h1>
+            <p style={{ fontSize: 16, color: '#52525b', lineHeight: 1.6, margin: 0 }}>
+              {message}
+            </p>
+          </>
+        )}
       </div>
     </div>
   );

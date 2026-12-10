@@ -61,16 +61,16 @@ async function sendRegistrationReceivedEmail(
   <h2 style="font-size:24px;font-weight:900;margin:0 0 20px;letter-spacing:-0.5px">Registration received!</h2>
   <p style="margin:0 0 12px;font-size:16px">Hi ${name},</p>
   <p style="margin:0 0 24px;font-size:16px;line-height:1.6">${statusLine}</p>
-  <p style="margin:0 0 8px;font-size:13px;color:#71717a">Can't make it? You can cancel your registration below.</p>
-  <a href="${cancelUrl}" style="display:inline-block;color:#71717a;font-weight:700;font-size:12px;text-decoration:underline">Cancel registration</a>
+  <p style="margin:0 0 8px;font-size:13px;color:#71717a">Can't make it for <strong>${campaignName}</strong>? You can cancel your registration below.</p>
+  <a href="${cancelUrl}" style="display:inline-block;color:#71717a;font-weight:700;font-size:12px;text-decoration:underline">Cancel registration for ${campaignName}</a>
   <p style="margin:32px 0 0;color:#71717a;font-size:12px;line-height:1.5">Questions? Just reply to this email and we'll help you out.</p>
 </div>`
       : `<div style="font-family:sans-serif;max-width:560px;margin:0 auto;color:#18181b;padding:32px 24px">
   <h2 style="font-size:24px;font-weight:900;margin:0 0 20px;letter-spacing:-0.5px">Anmälan mottagen!</h2>
   <p style="margin:0 0 12px;font-size:16px">Hej ${name},</p>
   <p style="margin:0 0 24px;font-size:16px;line-height:1.6">${statusLine}</p>
-  <p style="margin:0 0 8px;font-size:13px;color:#71717a">Får du förhinder? Du kan avboka din anmälan nedan.</p>
-  <a href="${cancelUrl}" style="display:inline-block;color:#71717a;font-weight:700;font-size:12px;text-decoration:underline">Avboka anmälan</a>
+  <p style="margin:0 0 8px;font-size:13px;color:#71717a">Får du förhinder till <strong>${campaignName}</strong>? Du kan avboka din anmälan nedan.</p>
+  <a href="${cancelUrl}" style="display:inline-block;color:#71717a;font-weight:700;font-size:12px;text-decoration:underline">Avboka ${campaignName}</a>
   <p style="margin:32px 0 0;color:#71717a;font-size:12px;line-height:1.5">Har du frågor? Svara på detta mejl så hjälper vi dig.</p>
 </div>`;
 

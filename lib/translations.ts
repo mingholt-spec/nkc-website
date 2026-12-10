@@ -111,6 +111,25 @@ const translations = {
       emailGreeting: (name: string) => `Hej ${name},`,
       emailBody: (campaign: string) => `Din anmälan till <strong>${campaign}</strong> är nu avbokad. Vi hoppas vi ses en annan gång!`,
       emailFooter: 'Blev det fel? Svara på detta mejl så hjälper vi dig.',
+      // B127: flerdagarsevent — avboka en eller flera specifika dagar istället
+      // för hela anmälan på en gång.
+      pageTitle: (campaign: string) => `Avboka ${campaign}`,
+      chooseDaysHint: 'Välj vilka dagar du vill avboka, eller avboka hela din anmälan.',
+      dayConfirmedSuffix: '(bekräftad)',
+      dayWaitlistedSuffix: '(väntelista)',
+      cancelSelectedBtn: 'Avboka valda dagar',
+      cancelAllBtn: 'Avboka hela anmälan',
+      noDaysSelectedError: 'Välj minst en dag att avboka, eller använd "Avboka hela anmälan".',
+      singleConfirmMessage: (campaign: string) => `Vill du avboka din anmälan till ${campaign}?`,
+      confirmBtn: 'Ja, avboka',
+      cancelling: 'Avbokar...',
+      partiallyCancelledTitle: 'Dagen är avbokad',
+      partiallyCancelledMessage: (name: string, campaign: string, remaining: string) =>
+        `${name ? `Hej ${name}! ` : ''}Avbokningen av valda dagar för ${campaign} är klar. Du är fortfarande anmäld: ${remaining}.`,
+      partiallyCancelledEmailSubject: (campaign: string) => `En del av din anmälan är avbokad — ${campaign}`,
+      partiallyCancelledEmailHeading: 'En del av din anmälan är avbokad',
+      partiallyCancelledEmailBody: (campaign: string, cancelled: string, remaining: string) =>
+        `Vi har tagit bort <strong>${cancelled}</strong> från din anmälan till <strong>${campaign}</strong>. Du är fortfarande anmäld: <strong>${remaining}</strong>.`,
     },
     eventPage: {
       schedule: 'Schema',
@@ -258,6 +277,25 @@ const translations = {
       emailGreeting: (name: string) => `Hi ${name},`,
       emailBody: (campaign: string) => `Your registration for <strong>${campaign}</strong> is now cancelled. We hope to see you another time!`,
       emailFooter: "Was this a mistake? Just reply to this email and we'll help you out.",
+      // B127: multi-day events — cancel one or more specific days instead of
+      // the whole registration at once.
+      pageTitle: (campaign: string) => `Cancel ${campaign}`,
+      chooseDaysHint: 'Choose which days you want to cancel, or cancel your whole registration.',
+      dayConfirmedSuffix: '(confirmed)',
+      dayWaitlistedSuffix: '(waitlist)',
+      cancelSelectedBtn: 'Cancel selected days',
+      cancelAllBtn: 'Cancel entire registration',
+      noDaysSelectedError: 'Select at least one day to cancel, or use "Cancel entire registration".',
+      singleConfirmMessage: (campaign: string) => `Do you want to cancel your registration for ${campaign}?`,
+      confirmBtn: 'Yes, cancel',
+      cancelling: 'Cancelling...',
+      partiallyCancelledTitle: 'The day is cancelled',
+      partiallyCancelledMessage: (name: string, campaign: string, remaining: string) =>
+        `${name ? `Hi ${name}! ` : ''}The selected day(s) for ${campaign} have been cancelled. You're still registered for: ${remaining}.`,
+      partiallyCancelledEmailSubject: (campaign: string) => `Part of your registration is cancelled — ${campaign}`,
+      partiallyCancelledEmailHeading: 'Part of your registration is cancelled',
+      partiallyCancelledEmailBody: (campaign: string, cancelled: string, remaining: string) =>
+        `We've removed <strong>${cancelled}</strong> from your registration for <strong>${campaign}</strong>. You're still registered for: <strong>${remaining}</strong>.`,
     },
     eventPage: {
       schedule: 'Schedule',
