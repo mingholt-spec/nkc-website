@@ -110,10 +110,19 @@ export async function cancelRegistrationDays(
     // resterande dag(ar) — rör inte personens ANDRA event-registreringar.
     const isFullCancellation = attendingDays.length === 0 || remainingAttendingDays.length === 0;
 
+    // B132 (2026-12-11): `cancelledAt: entry.cancelledAt` här var `undefined`
+    // för alla ANNAT ÄN helt-avbokade poster (fältet sätts aldrig förrän nu)
+    // — Firestore Admin SDK tillåter inte ett bokstavligt `undefined`-värde
+    // i ett objekt som skrivs (`ignoreUndefinedProperties` är inte satt, se
+    // lib/firebase-admin.ts), så VARJE delvis avbokning (bara en dag, inte
+    // hela anmälan) kastade ett fel här — fångades av catch-blocket nedan
+    // och visades som ett generiskt "serverfel, försök igen" utan att
+    // avslöja den riktiga orsaken. Sätt status/cancelledAt bara när de
+    // FAKTISKT ändras denna gång, aldrig som en ovillkorlig spread av ett
+    // fält som kan sakna värde.
     const updatedEntry: LeadEventLike = {
       ...entry,
-      status: isFullCancellation ? 'cancelled' : entry.status,
-      cancelledAt: isFullCancellation ? new Date().toISOString() : entry.cancelledAt,
+      ...(isFullCancellation ? { status: 'cancelled' as const, cancelledAt: new Date().toISOString() } : {}),
       ...(attendingDays.length > 0 ? {
         attendingDays: remainingAttendingDays.join(','),
         waitlistedDays: remainingWaitlistedDays.join(','),
