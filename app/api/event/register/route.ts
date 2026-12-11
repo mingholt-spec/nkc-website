@@ -153,19 +153,27 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // B129: avbokningssystemet byggt om från grunden — varje registrering
+    // äger nu sin EGEN permanenta avbokningskoppling PÅ SJÄLVA eventHistory-
+    // posten (campaignId/attendingDays/waitlistedDays/cancelToken/status),
+    // istället för ett delat Lead-nivå cancelToken-fält som skrevs över
+    // varje gång personen anmälde sig till något nytt (grundorsaken till
+    // B128 — resend-länk hittade bara 14 av 23 riktiga Yogui-anmälningar).
+    // cancelLinks/{token} är den nya, enda uppslagsvägen för /avboka.
+    const cancelToken = randomUUID();
     const eventEntry = {
       id: `${campaignId}-${Date.now()}`,
       name: campaignName ?? 'Okänd kampanj',
       date: todayString(),
       paid: 0,
+      campaignId,
+      status: isFullyWaitlisted ? 'waitlisted' : 'registered',
+      cancelToken,
+      ...(selectedDays.length > 0 ? { attendingDays: selectedDays.join(',') } : {}),
+      ...(waitlistedDays.length > 0 ? { waitlistedDays: waitlistedDays.join(',') } : {}),
     };
 
     const now = FieldValue.serverTimestamp();
-
-    // B114: självbetjänings-avregistrering — varje NY anmälan får ett eget,
-    // engångs-token (aldrig ärvt, se status-logiken nedan) som bäddas in som
-    // en "avboka dig"-länk i bekräftelsemejlet.
-    const cancelToken = randomUUID();
 
     // Upsert: find existing lead by email, merge if found
     const existingSnap = await db.collection('leads')
@@ -173,9 +181,12 @@ export async function POST(req: NextRequest) {
       .limit(1)
       .get();
 
+    let leadId: string;
+
     if (!existingSnap.empty) {
       const existingRef = existingSnap.docs[0].ref;
       const existingData = existingSnap.docs[0].data();
+      leadId = existingRef.id;
 
       const existingTags: string[] = existingData.tags ?? [];
       const mergedTags = Array.from(new Set([...existingTags, ...campaignTags]));
@@ -209,8 +220,6 @@ export async function POST(req: NextRequest) {
         // delete() för att rensa när den är tom — aldrig ärvt över kampanjer.
         attendingDays: selectedDays.length > 0 ? selectedDays.join(',') : FieldValue.delete(),
         waitlistedDays: waitlistedDays.length > 0 ? waitlistedDays.join(',') : FieldValue.delete(),
-        // B114: cancelToken hör till DEN AKTUELLA anmälan, aldrig ärvt.
-        cancelToken,
         // B105/B114: reflekterar DENNA registrerings utfall. Flippar ut ur en
         // kvarbliven 'waitlisted' ELLER 'cancelled' från en TIDIGARE, orelaterad
         // registrering — annars skulle t.ex. någon som avbokat ett event i
@@ -227,7 +236,7 @@ export async function POST(req: NextRequest) {
         ...(Object.keys(customFields).length > 0 ? { customFields: { ...(existingData.customFields ?? {}), ...customFields } } : {}),
       });
     } else {
-      const leadId = `${campaignId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      leadId = `${campaignId}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       await db.collection('leads').doc(leadId).set({
         campaignId,
         campaignName: campaignName ?? '',
@@ -244,7 +253,6 @@ export async function POST(req: NextRequest) {
         gdprConsentDate: now,
         status: isFullyWaitlisted ? 'waitlisted' : 'new',
         source: 'nkc-website',
-        cancelToken,
         ...(selectedDays.length > 0 ? {
           attendingDays: selectedDays.join(','),
           ...(waitlistedDays.length > 0 ? { waitlistedDays: waitlistedDays.join(',') } : {}),
@@ -252,6 +260,10 @@ export async function POST(req: NextRequest) {
         ...(Object.keys(customFields).length > 0 ? { customFields } : {}),
       });
     }
+
+    try {
+      await db.collection('cancelLinks').doc(cancelToken).set({ leadId, eventId: eventEntry.id, createdAt: new Date().toISOString() });
+    } catch { /* best-effort — se kommentaren vid sendRegistrationReceivedEmail nedan */ }
 
     await sendRegistrationReceivedEmail(
       email,

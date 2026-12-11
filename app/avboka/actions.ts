@@ -12,6 +12,18 @@ export interface CancelResult {
   message: string;
 }
 
+interface LeadEventLike {
+  id: string;
+  name?: string;
+  campaignId?: string;
+  attendingDays?: string;
+  waitlistedDays?: string;
+  cancelledDays?: string;
+  cancelToken?: string;
+  cancelledAt?: string;
+  status?: 'registered' | 'waitlisted' | 'cancelled';
+}
+
 function formatDayList(days: string[], lang: Lang): string {
   return days
     .map((d) => new Date(`${d}T00:00:00`).toLocaleDateString(lang === 'en' ? 'en-GB' : 'sv-SE', { day: 'numeric', month: 'short' }))
@@ -19,10 +31,19 @@ function formatDayList(days: string[], lang: Lang): string {
 }
 
 /**
- * B127: avboka en delmängd av attendingDays (eller ALLA om daysToCancel är
- * tom) istället för alltid hela anmälan. Samma grundlogik som den tidigare
- * B114-versionen av page.tsx, men dag-skopad och nåbar via en explicit
- * Server Action (POST) istället för att köra på ren GET.
+ * B129 (2026-12-11): avbokningssystemet byggt om från grunden. En
+ * avbokningslänk pekar numera på en SPECIFIK eventHistory-post (via
+ * cancelLinks/{token} → {leadId, eventId}) istället för leadens delade,
+ * ständigt överskrivna cancelToken-fält — så den fortsätter fungera
+ * korrekt oavsett hur många ANDRA event personen anmält sig till sen
+ * (grundorsaken till B128: 9 av 23 riktiga Yogui-anmälningar gick inte
+ * att nå med en ny länk eftersom de sen anmält sig till Julaftonsparring
+ * också, vilket skrev över Lead-nivåns delade cancelToken). Avbokar bara
+ * dagar på DENNA post, minskar bara DENNA posts kampanjs räknare
+ * (entry.campaignId, inte nödvändigtvis leadens CURRENT campaignId) och
+ * synkar leadens flata attendingDays/waitlistedDays-fält (använda av
+ * LeadManager.tsx/Cloud Functions för "senaste anmälan") bara om DENNA
+ * post faktiskt ÄR leadens senaste/aktuella registrering.
  */
 export async function cancelRegistrationDays(
   token: string,
@@ -36,26 +57,38 @@ export async function cancelRegistrationDays(
   }
 
   try {
-    const snap = await db.collection('leads').where('cancelToken', '==', token).limit(1).get();
-    if (snap.empty) {
+    const linkSnap = await db.collection('cancelLinks').doc(token).get();
+    if (!linkSnap.exists) {
       return { success: false, title: t.linkExpiredTitle, message: t.linkExpiredMessage };
     }
+    const { leadId, eventId } = linkSnap.data() as { leadId: string; eventId: string };
 
-    const leadDoc = snap.docs[0];
-    const lead = leadDoc.data();
+    const leadRef = db.collection('leads').doc(leadId);
+    const leadSnap = await leadRef.get();
+    if (!leadSnap.exists) {
+      return { success: false, title: t.linkExpiredTitle, message: t.linkExpiredMessage };
+    }
+    const lead = leadSnap.data()!;
     const firstName: string = lead.firstName || '';
-    const campaignName: string = lead.campaignName || t.eventFallback;
 
-    if (lead.status === 'cancelled') {
+    const history: LeadEventLike[] = lead.eventHistory || [];
+    const entryIndex = history.findIndex((e) => e.id === eventId);
+    if (entryIndex === -1) {
+      return { success: false, title: t.linkExpiredTitle, message: t.linkExpiredMessage };
+    }
+    const entry = history[entryIndex];
+    const campaignName: string = entry.name || t.eventFallback;
+
+    if (entry.status === 'cancelled') {
       return { success: true, title: t.alreadyCancelledTitle, message: t.alreadyCancelledMessage(firstName, campaignName) };
     }
 
-    const attendingDays: string[] = (lead.attendingDays || '').split(',').filter(Boolean);
-    const waitlistedDays: string[] = (lead.waitlistedDays || '').split(',').filter(Boolean);
-    const existingCancelledDays: string[] = (lead.cancelledDays || '').split(',').filter(Boolean);
+    const attendingDays: string[] = (entry.attendingDays || '').split(',').filter(Boolean);
+    const waitlistedDays: string[] = (entry.waitlistedDays || '').split(',').filter(Boolean);
+    const existingCancelledDays: string[] = (entry.cancelledDays || '').split(',').filter(Boolean);
 
-    // Enkeldagsevent utan dagväljare, eller "avboka hela anmälan" valdes
-    // explicit (tom daysToCancel) → avboka alla valda dagar.
+    // Enkeldagsregistrering utan dagval, eller "avboka hela anmälan" valdes
+    // explicit (tom daysToCancel) → avboka alla dagar på DENNA post.
     const effectiveDaysToCancel = daysToCancel.length > 0
       ? daysToCancel.filter((d) => attendingDays.includes(d))
       : attendingDays;
@@ -72,30 +105,48 @@ export async function cancelRegistrationDays(
     const remainingWaitlistedDays = waitlistedDays.filter((d) => !effectiveDaysToCancel.includes(d));
     const newCancelledDays = [...new Set([...existingCancelledDays, ...effectiveDaysToCancel])];
 
-    // Bara enkeldagsevent (attendingDays tomt) eller inga dagar kvar = hela
-    // anmälan avbokad. Annars lever registreringen vidare för resterande dag(ar).
+    // Bara en registrering utan dagval, eller inga dagar kvar = HELA DENNA
+    // registrering avbokad. Annars lever just DEN registreringen vidare för
+    // resterande dag(ar) — rör inte personens ANDRA event-registreringar.
     const isFullCancellation = attendingDays.length === 0 || remainingAttendingDays.length === 0;
 
+    const updatedEntry: LeadEventLike = {
+      ...entry,
+      status: isFullCancellation ? 'cancelled' : entry.status,
+      cancelledAt: isFullCancellation ? new Date().toISOString() : entry.cancelledAt,
+      ...(attendingDays.length > 0 ? {
+        attendingDays: remainingAttendingDays.join(','),
+        waitlistedDays: remainingWaitlistedDays.join(','),
+        ...(newCancelledDays.length > 0 ? { cancelledDays: newCancelledDays.join(',') } : {}),
+      } : {}),
+    };
+    const newHistory = [...history];
+    newHistory[entryIndex] = updatedEntry;
+
     const batch = db.batch();
-    const leadUpdates: Record<string, unknown> = {};
+    const leadUpdates: Record<string, unknown> = { eventHistory: newHistory };
 
-    if (isFullCancellation) {
-      leadUpdates.status = 'cancelled';
-      leadUpdates.cancelledAt = new Date().toISOString();
-      leadUpdates.cancelToken = FieldValue.delete();
-    }
-    if (attendingDays.length > 0) {
-      leadUpdates.attendingDays = remainingAttendingDays.join(',');
-      leadUpdates.waitlistedDays = remainingWaitlistedDays.join(',');
-      if (newCancelledDays.length > 0) leadUpdates.cancelledDays = newCancelledDays.join(',');
-    }
-    batch.update(leadDoc.ref, leadUpdates);
-
-    if (lead.campaignId) {
-      const campaignRef = db.doc(`campaigns/${lead.campaignId}`);
+    // Denna post ÄR leadens nuvarande/senaste registrering (campaignId
+    // matchar) — håll de flata Lead-fälten (använda av LeadManager.tsx och
+    // Cloud Functions-räknarna) i synk, exakt som innan B129. En ÄLDRE
+    // registrering som avbokas rör INTE dessa — de beskriver redan något
+    // annat (personens senare, andra anmälan).
+    if (entry.campaignId && entry.campaignId === lead.campaignId) {
+      if (isFullCancellation) {
+        leadUpdates.status = 'cancelled';
+      }
       if (attendingDays.length > 0) {
-        // Flerdagarsevent med dagväljare (B105) — minska PER DAG, bara för
-        // de faktiskt avbokade dagarna (inte alla valda dagar som tidigare).
+        leadUpdates.attendingDays = remainingAttendingDays.join(',');
+        leadUpdates.waitlistedDays = remainingWaitlistedDays.join(',');
+      }
+    }
+    batch.update(leadRef, leadUpdates);
+
+    if (entry.campaignId) {
+      const campaignRef = db.doc(`campaigns/${entry.campaignId}`);
+      if (attendingDays.length > 0) {
+        // Flerdagarsregistrering — minska PER DAG, bara för de faktiskt
+        // avbokade dagarna (inte alla dagar på DENNA post).
         const campaignUpdates: Record<string, unknown> = {};
         for (const date of cancelledConfirmed) campaignUpdates[`registrationCountByDay.${date}`] = FieldValue.increment(-1);
         for (const date of cancelledWaitlisted) campaignUpdates[`waitlistCountByDay.${date}`] = FieldValue.increment(-1);
@@ -103,8 +154,8 @@ export async function cancelRegistrationDays(
         if (cancelledWaitlisted.length > 0) campaignUpdates.waitlistCount = FieldValue.increment(-cancelledWaitlisted.length);
         if (Object.keys(campaignUpdates).length > 0) batch.update(campaignRef, campaignUpdates);
       } else {
-        // Enkeldagsevent utan dagväljare — en delad, flat räknare.
-        batch.update(campaignRef, lead.status === 'waitlisted'
+        // Registrering utan dagval — en delad, flat räknare.
+        batch.update(campaignRef, entry.status === 'waitlisted'
           ? { waitlistCount: FieldValue.increment(-1) }
           : { registrationCount: FieldValue.increment(-1) });
       }

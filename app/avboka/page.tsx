@@ -10,15 +10,19 @@ interface Props {
 }
 
 /**
- * B114: självbetjänings-avregistrering. Samma mönster som app/bekrafta/page.tsx
- * (waitlistConfirmToken) — en engångslänk i bekräftelsemejlet (sendRegistrationReceivedEmail
- * i bjj-premium/api/campaigns.ts och denna repos app/api/event/register/route.ts) som
- * hittar leaden via cancelToken.
+ * B114: självbetjänings-avregistrering — en engångslänk i bekräftelsemejlet
+ * (sendRegistrationReceivedEmail i bjj-premium/api/campaigns.ts och denna
+ * repos app/api/event/register/route.ts).
  *
- * B127: denna sida gör bara GET-tidsuppslaget (ogiltig länk / redan avbokad /
- * serverfel) — själva avbokningen (hela anmälan ELLER bara valda dagar för
- * ett flerdagarsevent) sker numera via ett explicit klick som kör
- * actions.ts#cancelRegistrationDays, inte direkt på denna sidas GET-request.
+ * B129 (2026-12-11): avbokningssystemet byggt om från grunden. Länken slår
+ * nu upp cancelLinks/{token} → {leadId, eventId} för att hitta den
+ * SPECIFIKA eventHistory-posten (= specifika registreringen) den gäller,
+ * istället för leadens delade, ständigt överskrivna cancelToken-fält. Det
+ * gör att en avbokningslänk fortsätter fungera korrekt för DET event den
+ * gäller, oavsett hur många ANDRA event personen anmält sig till sen
+ * (grundorsaken till B128 — 9 av 23 riktiga Yogui-anmälningar gick inte
+ * att nå med en ny länk). Denna sida gör bara GET-tidsuppslaget — själva
+ * avbokningen sker via ett explicit klick som kör actions.ts.
  */
 export default async function AvbokaPage({ searchParams }: Props) {
   const [{ token, lang: langParam }, cookieLang] = await Promise.all([searchParams, getServerLanguage()]);
@@ -38,35 +42,47 @@ export default async function AvbokaPage({ searchParams }: Props) {
     message = t.serverErrorMessage;
   } else {
     try {
-      const snap = await db.collection('leads')
-        .where('cancelToken', '==', token)
-        .limit(1)
-        .get();
-
-      if (snap.empty) {
+      const linkSnap = await db.collection('cancelLinks').doc(token).get();
+      if (!linkSnap.exists) {
         title = t.linkExpiredTitle;
         message = t.linkExpiredMessage;
       } else {
-        const lead = snap.docs[0].data();
-        const firstName: string = lead.firstName || '';
-        const campaignName: string = lead.campaignName || t.eventFallback;
+        const { leadId, eventId } = linkSnap.data() as { leadId: string; eventId: string };
+        const leadSnap = await db.collection('leads').doc(leadId).get();
 
-        if (lead.status === 'cancelled') {
-          // Defensivt — kan i teorin inträffa om admin redan avbokat leaden
-          // manuellt innan personen hinner klicka sin egen länk. Token borde
-          // normalt redan vara borttaget efter första användningen.
-          title = t.alreadyCancelledTitle;
-          message = t.alreadyCancelledMessage(firstName, campaignName);
-          success = true;
+        if (!leadSnap.exists) {
+          title = t.linkExpiredTitle;
+          message = t.linkExpiredMessage;
         } else {
-          const attendingDays: string[] = (lead.attendingDays || '').split(',').filter(Boolean);
-          const waitlistedSet = new Set<string>((lead.waitlistedDays || '').split(',').filter(Boolean));
-          const days: DayInfo[] = attendingDays
-            .slice()
-            .sort()
-            .map((date) => ({ date, waitlisted: waitlistedSet.has(date) }));
+          const lead = leadSnap.data()!;
+          const firstName: string = lead.firstName || '';
+          const history: Array<{ id: string; name?: string; attendingDays?: string; waitlistedDays?: string; status?: string }> = lead.eventHistory || [];
+          const entry = history.find((e) => e.id === eventId);
 
-          cancelForm = { token, campaignName, days };
+          if (!entry) {
+            title = t.linkExpiredTitle;
+            message = t.linkExpiredMessage;
+          } else {
+            const campaignName = entry.name || t.eventFallback;
+
+            if (entry.status === 'cancelled') {
+              // Defensivt — kan i teorin inträffa om admin redan avbokat
+              // registreringen manuellt innan personen hinner klicka sin
+              // egen länk.
+              title = t.alreadyCancelledTitle;
+              message = t.alreadyCancelledMessage(firstName, campaignName);
+              success = true;
+            } else {
+              const attendingDays: string[] = (entry.attendingDays || '').split(',').filter(Boolean);
+              const waitlistedSet = new Set<string>((entry.waitlistedDays || '').split(',').filter(Boolean));
+              const days: DayInfo[] = attendingDays
+                .slice()
+                .sort()
+                .map((date) => ({ date, waitlisted: waitlistedSet.has(date) }));
+
+              cancelForm = { token, campaignName, days };
+            }
+          }
         }
       }
     } catch {
