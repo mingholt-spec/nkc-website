@@ -178,16 +178,23 @@ function ScheduleBlockClient({ block, schedule, seminars }: { block: PageBlockSc
               </h3>
               <div className="space-y-3">
                 {dayClasses.map(c => (
-                  <div key={c.id} className="flex items-start justify-between gap-3 pb-3 border-b border-zinc-100 dark:border-zinc-700 last:border-0 last:pb-0">
-                    <div>
-                      <p className="text-sm font-black text-zinc-900 dark:text-zinc-100">{c.name}</p>
-                      {block.showInstructor !== false && c.instructor && (
-                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{c.instructor}</p>
-                      )}
+                  <div key={c.id} className="pb-3 border-b border-zinc-100 dark:border-zinc-700 last:border-0 last:pb-0">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-black text-zinc-900 dark:text-zinc-100">{c.name}</p>
+                        {block.showInstructor !== false && c.instructor && (
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{c.instructor}</p>
+                        )}
+                      </div>
+                      <span className="text-xs font-bold text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
+                        {c.time}{c.endTime ? `–${c.endTime}` : ''}
+                      </span>
                     </div>
-                    <span className="text-xs font-bold text-zinc-600 dark:text-zinc-300 whitespace-nowrap">
-                      {c.time}{c.endTime ? `–${c.endTime}` : ''}
-                    </span>
+                    {c.techniqueFocus && (
+                      <p className="mt-2 px-2.5 py-1.5 bg-zinc-50 dark:bg-zinc-900/40 rounded-lg border border-zinc-100 dark:border-zinc-800/50 text-[11px] text-zinc-600 dark:text-zinc-400 italic leading-snug line-clamp-2">
+                        &quot;{c.techniqueFocus}&quot;
+                      </p>
+                    )}
                   </div>
                 ))}
               </div>

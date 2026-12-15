@@ -133,6 +133,7 @@ export const getSchedule = cache(async (daysAhead = 7): Promise<UpcomingClassPre
         endTime: c.endTime ? String(c.endTime) : undefined,
         name: String(c.name ?? ''),
         instructor: c.instructor ? String(c.instructor) : undefined,
+        techniqueFocus: c.techniqueFocus ? String(c.techniqueFocus) : undefined,
       }))
       .sort((a, b) => (a.date === b.date ? a.time.localeCompare(b.time) : a.date.localeCompare(b.date)));
   } catch {

@@ -129,6 +129,7 @@ export interface UpcomingClassPreview {
   endTime?: string;
   name: string;
   instructor?: string;
+  techniqueFocus?: string;
 }
 
 export interface UpcomingSeminarPreview extends UpcomingClassPreview {
