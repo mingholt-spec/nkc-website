@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { getBlogPostBySlug, getBlogPosts, getClubConfig, getWebsiteConfig } from '@/lib/data';
 import { slugifyCategory } from '@/lib/utils';
 import { buildBlogPostingSchema, buildBreadcrumbListSchema } from '@/lib/jsonLd';
+import { toOgImageUrl } from '@/lib/ogImage';
 import BlogPost from '@/components/blog/BlogPost';
 import ClientTitleOverride from '@/components/ClientTitleOverride';
 
@@ -40,7 +41,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       modifiedTime: post.updatedAt,
       authors: post.author ? [post.author] : undefined,
       tags: post.tags,
-      ...(post.coverImage ? { images: [post.coverImage] } : {}),
+      ...(post.coverImage ? { images: [toOgImageUrl(post.coverImage)!] } : {}),
     },
     twitter: { card: 'summary_large_image', title, description },
   };

@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getCampaignBySlug, getClubConfig } from '@/lib/data';
 import { buildEventSchema, buildFAQPageSchema, buildBreadcrumbListSchema } from '@/lib/jsonLd';
+import { toOgImageUrl } from '@/lib/ogImage';
 import EventPage from '@/components/events/EventPage';
 import ClientTitleOverride from '@/components/ClientTitleOverride';
 
@@ -16,7 +17,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   const title = campaign.pageConfig.metaTitle ?? campaign.pageConfig.title;
   const description = campaign.pageConfig.metaDescription ?? campaign.pageConfig.description ?? '';
-  const ogImage = campaign.shareImage ?? campaign.pageConfig.headerImage;
+  const ogImage = toOgImageUrl(campaign.shareImage ?? campaign.pageConfig.headerImage);
 
   return {
     title,

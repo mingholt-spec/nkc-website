@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getHomepage, getClubConfig, getWebsiteConfig, getBlogPosts, getSchedule, getSeminars } from '@/lib/data';
 import { buildFAQPageSchema } from '@/lib/jsonLd';
+import { toOgImageUrl } from '@/lib/ogImage';
 import PageRenderer from '@/components/PageRenderer';
 import SocialShareBar from '@/components/layout/SocialShareBar';
 import EmptyHomeState from '@/components/EmptyHomeState';
@@ -22,7 +23,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const [page, club, config] = await Promise.all([getHomepage(), getClubConfig(), getWebsiteConfig()]);
   const title = page?.metaTitle ?? config?.seoDefaults?.title ?? club.clubName ?? '';
   const description = page?.metaDescription ?? config?.seoDefaults?.description ?? '';
-  const ogImage = page?.ogImage ?? config?.seoDefaults?.ogImage;
+  const ogImage = toOgImageUrl(page?.ogImage ?? config?.seoDefaults?.ogImage);
 
   return {
     title: { absolute: title },

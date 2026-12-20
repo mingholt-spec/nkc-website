@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { getPageBySlug, getPageBySlugPreview, getWebsitePages, getWebsiteConfig, getBlogPosts, getSchedule, getSeminars } from '@/lib/data';
 import { buildFAQPageSchema, buildBreadcrumbListSchema } from '@/lib/jsonLd';
+import { toOgImageUrl } from '@/lib/ogImage';
 import PageRenderer from '@/components/PageRenderer';
 import SocialShareBar from '@/components/layout/SocialShareBar';
 import ClientTitleOverride from '@/components/ClientTitleOverride';
@@ -30,7 +31,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   const title = page.metaTitle ?? page.title;
   const description = page.metaDescription ?? config?.seoDefaults?.description ?? '';
-  const ogImage = page.ogImage ?? config?.seoDefaults?.ogImage;
+  const ogImage = toOgImageUrl(page.ogImage ?? config?.seoDefaults?.ogImage);
 
   return {
     title,
