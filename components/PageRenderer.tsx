@@ -64,7 +64,7 @@ function BlogBlockClient({ block, posts }: { block: PageBlockBlog; posts: NewsPo
   Object.assign(titleStyle, typo);
 
   return (
-    <section className={`mx-auto max-w-5xl ${hasCustomPadding ? '' : 'px-6 py-12'}`} style={sectionStyle}>
+    <section id={`block-${block.id}`} className={`mx-auto max-w-5xl ${hasCustomPadding ? '' : 'px-6 py-12'}`} style={sectionStyle}>
       {title && (
         <h2 className={`text-3xl font-black uppercase tracking-tight mb-8 ${alignClass} text-zinc-900 dark:text-zinc-100`} style={titleStyle}>
           {title}
@@ -161,7 +161,7 @@ function ScheduleBlockClient({ block, schedule, seminars }: { block: PageBlockSc
   const showSeminars = block.showSeminars !== false;
 
   return (
-    <section className="mx-auto max-w-5xl px-6 py-12" style={sectionStyle}>
+    <section id={`block-${block.id}`} className="mx-auto max-w-5xl px-6 py-12" style={sectionStyle}>
       {title && (
         <h2 className={`text-3xl font-black uppercase tracking-tight mb-8 ${alignClass} text-zinc-900 dark:text-zinc-100`} style={titleStyle}>
           {title}
