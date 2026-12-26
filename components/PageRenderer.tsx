@@ -29,6 +29,7 @@ import TabsBlock from './blocks/TabsBlock';
 import SocialFeedBlock from './blocks/SocialFeedBlock';
 import MapBlock from './blocks/MapBlock';
 import { safeStr } from '@/lib/utils';
+import { groupByDate } from '@/lib/scheduleGrouping';
 import { spacingToStyle, hasSpacing } from './blocks/blockSpacing';
 import { blockStyleToCSS, headlineStyleToCSS, typographyToCSS } from './blocks/blockStyle';
 
@@ -111,29 +112,6 @@ function BlogBlockClient({ block, posts }: { block: PageBlockBlog; posts: NewsPo
   );
 }
 
-// Måndag-först (inte JS Date.getDay()'s söndag-först) — speglar
-// bjj-premium/components/public/blocks/ScheduleBlock.tsx.
-function dayIndexMondayFirst(dateStr: string): number {
-  const jsDay = new Date(`${dateStr}T00:00:00`).getDay();
-  return (jsDay + 6) % 7;
-}
-// Fönstret är `daysAhead` dagar framåt från IDAG, inte från veckans
-// måndag — så "Måndag" i schemat kan avse NÄSTA veckas måndag om idag
-// råkar vara efter denna veckas måndag. Varje datum visas därför explicit
-// bredvid veckodagsnamnet (se formatShortDate) så ett specialpass en viss
-// dag (t.ex. en engångsjul-avslutning) aldrig misstas för "denna veckans"
-// pass (B138, 2026-12-15).
-function groupByWeekday(classes: UpcomingClassPreview[], dayLabels: readonly string[]): { day: string; date: string; classes: UpcomingClassPreview[] }[] {
-  const buckets: UpcomingClassPreview[][] = Array.from({ length: 7 }, () => []);
-  for (const c of classes) {
-    if (!c.date) continue;
-    buckets[dayIndexMondayFirst(c.date)].push(c);
-  }
-  return dayLabels
-    .map((day, i) => ({ day, date: buckets[i][0]?.date ?? '', classes: buckets[i] }))
-    .filter(d => d.classes.length > 0);
-}
-
 function formatSeminarDate(dateStr: string, locale: string): string {
   try { return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(`${dateStr}T00:00:00`)); }
   catch { return dateStr; }
@@ -157,7 +135,7 @@ function ScheduleBlockClient({ block, schedule, seminars }: { block: PageBlockSc
   delete typo.textAlign;
   delete typo.fontSize;
   Object.assign(titleStyle, typo);
-  const days = groupByWeekday(schedule, t.dayLabels);
+  const days = groupByDate(schedule, t.dayLabels);
   const showSeminars = block.showSeminars !== false;
 
   return (
@@ -172,7 +150,7 @@ function ScheduleBlockClient({ block, schedule, seminars }: { block: PageBlockSc
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {days.map(({ day, date, classes: dayClasses }) => (
-            <div key={day} className="rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 p-5">
+            <div key={date} className="rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 p-5">
               <h3 className="text-xs font-black uppercase tracking-widest text-red-600 dark:text-red-400 mb-4">
                 {day}{date && <span className="normal-case tracking-normal text-zinc-400 dark:text-zinc-500 font-bold"> · {formatShortDate(date, locale)}</span>}
               </h3>
